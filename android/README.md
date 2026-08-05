@@ -66,18 +66,64 @@ seconds. Continuous full-rate screen capture is the single most expensive thing
 this app could do; the throttle is in `ScreenCapturer`, applied when frames
 arrive rather than at the `VirtualDisplay`.
 
-## Build
+## Running it
+
+> Written and reviewed, **never compiled** — there is no Android SDK in the
+> environment it was developed in. Expect to fix build-level nits on the first
+> `assembleDebug`. Everything below is the intended path, not a replayed one.
+
+### 1. Bring up the API
+
+The app is a client of `artifacts/api-server`; it needs it reachable. Either
+deploy it (then skip to step 2 and keep the default `https://heavyguard.com`),
+or run it on your machine:
 
 ```sh
-cd android && ./gradlew :app:assembleDebug
+cd artifacts/api-server
+PORT=8791 DATABASE_URL=... CLERK_PUBLISHABLE_KEY=... CLERK_SECRET_KEY=... pnpm dev
+curl localhost:8791/api/healthz
 ```
 
-Requires the Android SDK (compileSdk 35, JDK 17). Set the API host in
-`app/build.gradle.kts` → `API_BASE_URL`.
+Then find the LAN address the phone can reach — `localhost` on the phone is the
+phone (`ip -4 addr` / `ipconfig getifaddr en0`), e.g. `192.168.1.20`.
+
+### 2. Build and install
+
+```sh
+cd android
+./gradlew :app:installDebug -PapiBase=http://192.168.1.20:8791
+```
+
+Requires the Android SDK (compileSdk 35) and JDK 17. The Gradle wrapper is
+committed, so no Gradle install is needed. `-PapiBase` only affects the debug
+build; release is pinned to `https://heavyguard.com`.
+
+Cleartext HTTP is permitted **in debug only** (`app/src/debug/res/xml/
+network_security_config.xml`). Without that, an `http://` LAN host fails with
+"Cleartext HTTP traffic not permitted", which reads like the server is down.
+
+### 3. First launch
+
+Three grants, in this order:
+
+1. **Draw over other apps** — a Settings screen, not a dialog.
+2. **Notifications** — the foreground service must show one (API 33+).
+3. **Screen capture** — the system dialog, re-shown on *every* start.
+
+Denying capture is fine: the overlay starts in API-only mode and everything
+except automatic symbol detection still works.
+
+### 4. Check the status line first
+
+Open your exchange app with the overlay running and read the bottom banner's
+status line before anything else. If it says the app blocks capture, that is
+`FLAG_SECURE` (see above) — set the symbol by hand in the setup screen and the
+OCR path is simply unavailable to you. Knowing this up front saves debugging an
+OCR pipeline that is being fed black frames.
 
 **Not yet wired:** `OverlayApp.tokenProvider` returns `null` — connect it to the
 Clerk session token to authenticate against the existing API. Until then the
-endpoints must be reachable unauthenticated.
+overlay endpoints must be reachable unauthenticated.
 
 ## Not financial advice
 

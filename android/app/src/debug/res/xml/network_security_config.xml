@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- DEBUG ONLY. Android 9+ blocks cleartext HTTP by default, so pointing the
+     app at a laptop on the LAN (http://192.168.x.x:8791) fails with an opaque
+     "Cleartext HTTP traffic not permitted" — easy to mistake for the server
+     being down. This lives in src/debug, so the release build keeps the
+     default HTTPS-only policy. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

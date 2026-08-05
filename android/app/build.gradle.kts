@@ -17,10 +17,12 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        // Point the app at the existing Poly Market API. No backend is added
-        // by this app; it is a client of that one.
-        buildConfigField("String", "API_BASE_URL", "\"https://heavyguard.com\"")
     }
+
+    // Point the app at the existing Poly Market API. No backend is added by
+    // this app; it is a client of that one. Override the debug host without
+    // editing this file:
+    //   ./gradlew :app:installDebug -PapiBase=http://192.168.1.20:8791
 
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
@@ -30,7 +32,12 @@ android {
     kotlinOptions { jvmTarget = "17" }
 
     buildTypes {
+        debug {
+            val apiBase = (project.findProperty("apiBase") as String?) ?: "https://heavyguard.com"
+            buildConfigField("String", "API_BASE_URL", "\"$apiBase\"")
+        }
         release {
+            buildConfigField("String", "API_BASE_URL", "\"https://heavyguard.com\"")
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
