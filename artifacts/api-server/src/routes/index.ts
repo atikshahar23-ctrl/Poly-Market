@@ -11,6 +11,7 @@ import binanceCredRouter from "./binanceCredentials";
 import binanceFuturesRouter from "./binanceFutures";
 import telegramRouter from "./telegram";
 import accountRouter from "./account";
+import overlayRouter from "./overlay";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(binanceCredRouter);
 router.use(binanceFuturesRouter);
 router.use(telegramRouter);
 router.use(accountRouter);
+router.use(overlayRouter);
 
 export default router;
