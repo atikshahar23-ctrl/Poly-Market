@@ -195,7 +195,10 @@ export interface Kline {
   volume: number;
 }
 
-const BINANCE_KLINES = "https://data-api.binance.vision/api/v3/klines";
+// Overridable so tests (and self-hosted mirrors) can point this somewhere
+// else without patching global fetch.
+const BINANCE_KLINES =
+  (process.env["BINANCE_DATA_BASE"] ?? "https://data-api.binance.vision") + "/api/v3/klines";
 
 /** Fetch OHLCV candles from the non-geo-blocked mirror. */
 export async function fetchKlines(

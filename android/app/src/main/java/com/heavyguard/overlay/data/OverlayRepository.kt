@@ -1,0 +1,117 @@
+package com.heavyguard.overlay.data
+
+import com.heavyguard.overlay.capture.Frame
+import com.heavyguard.overlay.vision.ChartOcr
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+data class Level(val price: Double, val touches: Int, val kind: String)
+
+data class Analysis(
+    val symbol: String,
+    val interval: String,
+    val price: Double,
+    val trend: String,
+    val rsi: Double,
+    val bbPosition: Double,
+    val levels: List<Level>,
+    val observations: List<String>,
+)
+
+data class Commentary(
+    val commentary: String,
+    val signal: String,   // buy | sell | hold | watch
+    val confidence: Double,
+    val reasoning: String,
+)
+
+data class OverlayState(
+    val symbol: String = "BTCUSDT",
+    val interval: String = "15m",
+    val markPrice: Double? = null,
+    val fundingRatePercent: Double? = null,
+    val analysis: Analysis? = null,
+    val commentary: Commentary? = null,
+    val captureAvailable: Boolean = true,
+    val connected: Boolean = false,
+    val error: String? = null,
+)
+
+/**
+ * Single source of truth for the overlay.
+ *
+ * The split is the whole point of the design: the SYMBOL comes from the
+ * screen (or the user's picker), and every NUMBER comes from the API. Screen
+ * pixels never become prices.
+ */
+object OverlayRepository {
+
+    private val _state = MutableStateFlow(OverlayState())
+    fun stream(): StateFlow<OverlayState> = _state.asStateFlow()
+
+    private var api: ApiClient? = null
+    private var lastOcrAt = 0L
+    private var manualSymbol: String? = null
+
+    fun attach(client: ApiClient) {
+        api = client
+        reconnect()
+    }
+
+    /** User picked a symbol by hand — that always beats OCR. */
+    fun setSymbol(symbol: String, interval: String) {
+        manualSymbol = symbol
+        _state.value = _state.value.copy(symbol = symbol, interval = interval)
+        reconnect()
+    }
+
+    suspend fun onFrame(frame: Frame) {
+        val bmp = frame.bitmap ?: return
+        // OCR is the expensive part of the pipeline; the user does not change
+        // symbol twice a second. Once every 3s is responsive and nearly free.
+        val now = System.currentTimeMillis()
+        if (now - lastOcrAt < 3_000) return
+        lastOcrAt = now
+        if (manualSymbol != null) return
+
+        val ctx = ChartOcr.read(bmp)
+        val sym = ctx.symbol ?: return
+        val iv = ctx.interval ?: _state.value.interval
+        if (sym == _state.value.symbol && iv == _state.value.interval) return
+        _state.value = _state.value.copy(symbol = sym, interval = iv)
+        reconnect()
+    }
+
+    private fun reconnect() {
+        val c = api ?: return
+        val s = _state.value
+        c.connect(s.symbol, s.interval, object : ApiClient.Listener {
+            override fun onOpen() {
+                _state.value = _state.value.copy(connected = true, error = null)
+            }
+
+            override fun onPrice(mark: Double, fundingPct: Double?) {
+                _state.value = _state.value.copy(markPrice = mark, fundingRatePercent = fundingPct)
+            }
+
+            override fun onAnalysis(a: Analysis) {
+                _state.value = _state.value.copy(analysis = a)
+            }
+
+            override fun onCommentary(c2: Commentary) {
+                _state.value = _state.value.copy(commentary = c2)
+            }
+
+            override fun onError(message: String) {
+                // Report, don't blank the overlay — it is drawn over a live
+                // chart and an empty panel is worse than a stale one.
+                _state.value = _state.value.copy(connected = false, error = message)
+            }
+        })
+    }
+
+    fun setCaptureAvailable(available: Boolean) {
+        _state.value = _state.value.copy(captureAvailable = available)
+    }
+}

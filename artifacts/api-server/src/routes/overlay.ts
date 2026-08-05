@@ -1,6 +1,7 @@
 import { Router, type IRouter } from "express";
 import { fetchBinanceData } from "../lib/binance";
 import { analyseSymbol } from "../lib/overlayAnalysis";
+import { generateCommentary, type Commentary } from "../lib/claudeAgent";
 import { expensiveRateLimit } from "../lib/rateLimiter";
 
 /**
@@ -37,6 +38,33 @@ router.get("/overlay/analysis", expensiveRateLimit, async (req, res): Promise<vo
   } catch (err) {
     req.log.error({ err }, "overlay analysis failed");
     res.status(502).json({ error: "Failed to analyse symbol" });
+  }
+});
+
+/**
+ * AI commentary for the chart the user is looking at.
+ *
+ * The device sends only the symbol and interval; the analysis is recomputed
+ * here from exchange data so a tampered client can't feed the model invented
+ * indicator values and get an authoritative-looking signal back.
+ */
+router.post("/overlay/commentary", expensiveRateLimit, async (req, res): Promise<void> => {
+  const p = parseParams(req.body);
+  if (!p) {
+    res.status(400).json({ error: "Invalid symbol or interval" });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const prev = (body.previous ?? null) as Commentary | null;
+  try {
+    const analysis = await analyseSymbol(p.symbol, p.interval);
+    const commentary = await generateCommentary(analysis, prev);
+    res.json({ ...commentary, analysis });
+  } catch (err) {
+    req.log.error({ err }, "overlay commentary failed");
+    // The overlay must degrade to "technicals only" rather than go blank —
+    // it's drawing over a live chart.
+    res.status(502).json({ error: "Commentary unavailable" });
   }
 });
 

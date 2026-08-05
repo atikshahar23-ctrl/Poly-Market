@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Trading Overlay AI</string>
+    <string name="channel_name">שכבת ניתוח</string>
+    <string name="notif_title">שכבת הניתוח פעילה</string>
+    <string name="notif_text">קורא את השוק ומספק פרשנות חיה</string>
+    <string name="stop">עצור</string>
+    <string name="grant">אשר</string>
+    <string name="start">הפעל את השכבה</string>
+    <string name="symbol">מטבע</string>
+    <string name="interval">טווח זמן</string>
+    <string name="symbol_hint">אם זיהוי המסך לא זמין, בחירה ידנית תמיד גוברת</string>
+    <string name="perm_overlay">הרשאת חלון מעל אפליקציות</string>
+    <string name="perm_notifications">הרשאת התראות (נדרשת לשירות רקע)</string>
+    <string name="setup_intro">השכבה יושבת מעל אפליקציית המסחר, מושכת מחירים ואינדיקטורים מהשרת של המערכת, ומציגה פרשנות חיה. המחירים לעולם לא נקראים מהמסך — רק המטבע שאתה צופה בו.</string>
+    <string name="disclaimer">המערכת מייצרת איתותים על בסיס ניתוח טכני אוטומטי. אין בכך ייעוץ השקעות, אין הבטחה לתוצאות, והאחריות על כל החלטת מסחר היא שלך בלבד.</string>
+</resources>
