@@ -13,5 +13,9 @@
     <string name="perm_overlay">הרשאת חלון מעל אפליקציות</string>
     <string name="perm_notifications">הרשאת התראות (נדרשת לשירות רקע)</string>
     <string name="setup_intro">השכבה יושבת מעל אפליקציית המסחר, מושכת מחירים ואינדיקטורים מהשרת של המערכת, ומציגה פרשנות חיה. המחירים לעולם לא נקראים מהמסך — רק המטבע שאתה צופה בו.</string>
+    <string name="position">מיקום הבאנר</string>
+    <string name="position_top">למעלה</string>
+    <string name="position_bottom">למטה</string>
+    <string name="position_hint">הבאנר חוסם נגיעות באזור שהוא מכסה — אפליקציות מסחר מתעלמות מנגיעה שמשהו מסתיר. בחר את הצד שאתה פחות לוחץ עליו.</string>
     <string name="disclaimer">המערכת מייצרת איתותים על בסיס ניתוח טכני אוטומטי. אין בכך ייעוץ השקעות, אין הבטחה לתוצאות, והאחריות על כל החלטת מסחר היא שלך בלבד.</string>
 </resources>

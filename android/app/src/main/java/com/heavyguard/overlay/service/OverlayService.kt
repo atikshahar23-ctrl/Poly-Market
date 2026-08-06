@@ -19,6 +19,7 @@ import com.heavyguard.overlay.MainActivity
 import com.heavyguard.overlay.R
 import com.heavyguard.overlay.capture.ScreenCapturer
 import com.heavyguard.overlay.data.OverlayRepository
+import com.heavyguard.overlay.data.Prefs
 import com.heavyguard.overlay.ui.OverlayView
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -103,8 +104,11 @@ class OverlayService : Service() {
         }
 
         showOverlay()
-        startCapture()
+        // startFeed() creates the coroutine scope that startCapture()'s frame
+        // callback posts onto — so it has to come first, or the first frames
+        // are silently dropped on a null scope.
         startFeed()
+        startCapture()
         return START_STICKY
     }
 
@@ -122,22 +126,33 @@ class OverlayService : Service() {
                 WindowManager.LayoutParams.TYPE_PHONE
             }
 
+        // The window is a STRIP, not the screen. Android marks a touch as
+        // obscured whenever another window overlaps it, and exchange apps call
+        // setFilterTouchesWhenObscured(true) — so they drop every obscured
+        // touch. FLAG_NOT_TOUCHABLE does NOT save us here: it stops this window
+        // consuming touches, but the window still obscures, and the app below
+        // still refuses them. A MATCH_PARENT height therefore makes the whole
+        // exchange app untappable. Only the banner's own height may be covered.
+        val heightPx = (OverlayView.HEIGHT_DP * resources.displayMetrics.density).toInt()
+
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
+            heightPx,
             type,
             // NOT_FOCUSABLE keeps the keyboard and back button with the app
-            // underneath. NOT_TOUCHABLE is the important one: finance apps
-            // commonly call setFilterTouchesWhenObscured(true), which makes
-            // them ignore EVERY touch while a window covers them — an overlay
-            // that accepts touches can silently make the exchange app
-            // untappable. The draggable handle re-enables touch for itself
-            // only, via its own child window.
+            // underneath. NOT_TOUCHABLE lets taps inside the strip fall through
+            // to it too — necessary, but as noted above not sufficient alone.
+            // No FLAG_LAYOUT_NO_LIMITS: the strip should respect the status and
+            // navigation bars rather than tuck underneath them.
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.START }
+        ).apply {
+            gravity = when (Prefs.position(this@OverlayService)) {
+                Prefs.POS_BOTTOM -> Gravity.BOTTOM or Gravity.START
+                else -> Gravity.TOP or Gravity.START
+            }
+        }
 
         overlayView = OverlayView(this).also { windowManager.addView(it, params) }
     }

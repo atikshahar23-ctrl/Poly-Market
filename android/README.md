@@ -41,9 +41,28 @@ symbol detection.
 
 Android flags touches that arrive through an obscuring window, and finance apps
 frequently call `setFilterTouchesWhenObscured(true)` — which makes them **ignore
-every touch** while something covers them. The overlay window is created with
-`FLAG_NOT_TOUCHABLE` for exactly this reason. If you add interactive controls,
-put them in their own small window rather than making this one touchable.
+every touch** while something covers them.
+
+**`FLAG_NOT_TOUCHABLE` does not fix this, and believing it did cost a release.**
+That flag stops *this* window consuming touches so they fall through — but the
+window still *obscures*, so the app below still rejects them. The first build
+used a `MATCH_PARENT × MATCH_PARENT` window and made Binance completely
+untappable: every touch on screen was an obscured touch.
+
+The only real defence is **area**. The overlay window is sized to the banner it
+actually draws (`OverlayView.HEIGHT_DP`) and nothing more, so only that strip is
+affected. Position is a user setting for the same reason — the strip has to sit
+where that particular app isn't tapped. It defaults to the top, because losing
+the symbol picker beats losing the buy/sell buttons.
+
+Two consequences worth keeping in mind:
+
+- **Never grow this window to full screen**, for any feature. Support/resistance
+  lines drawn across the chart were the casualty; they are now exact numbers in
+  the banner, which is better information anyway since the lines were placed on
+  a guessed ±3% band rather than the chart's real axis.
+- If you add interactive controls, put them in their own small window rather
+  than making this one touchable.
 
 ## Android version traps handled in the code
 

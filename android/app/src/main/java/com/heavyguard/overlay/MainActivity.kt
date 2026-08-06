@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
@@ -22,7 +23,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import com.heavyguard.overlay.data.OverlayRepository
+import com.heavyguard.overlay.data.Prefs
 import com.heavyguard.overlay.service.OverlayService
 
 /**
@@ -51,10 +54,17 @@ private fun SetupScreen() {
     var running by remember { mutableStateOf(false) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("15m") }
+    var position by remember { mutableStateOf(Prefs.position(context)) }
+    var canNotify by remember { mutableStateOf(hasNotificationPermission(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { /* the service still starts; the notification just won't show */ }
+    ) { granted ->
+        // The service starts either way — the notification just won't show.
+        // But the row has to reflect reality, or a permission the user already
+        // granted still reads as outstanding and they keep tapping it.
+        canNotify = granted
+    }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -102,10 +112,34 @@ private fun SetupScreen() {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 PermissionRow(
                     label = stringResource(R.string.perm_notifications),
-                    granted = false,
+                    granted = canNotify,
                     onGrant = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
                 )
             }
+
+            HorizontalDivider()
+
+            // Where the banner sits is a real decision, not decoration: the
+            // strip blocks touches for whatever is under it, because trading
+            // apps ignore any touch that another window obscures.
+            Text(stringResource(R.string.position), style = MaterialTheme.typography.labelLarge)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                val options = listOf(
+                    Prefs.POS_TOP to stringResource(R.string.position_top),
+                    Prefs.POS_BOTTOM to stringResource(R.string.position_bottom),
+                )
+                options.forEachIndexed { index, (value, label) ->
+                    SegmentedButton(
+                        selected = position == value,
+                        onClick = { position = value; Prefs.setPosition(context, value) },
+                        shape = SegmentedButtonDefaults.itemShape(index, options.size),
+                    ) { Text(label) }
+                }
+            }
+            Text(
+                stringResource(R.string.position_hint),
+                style = MaterialTheme.typography.bodySmall,
+            )
 
             HorizontalDivider()
 
@@ -169,3 +203,9 @@ private fun PermissionRow(label: String, granted: Boolean, onGrant: () -> Unit) 
 
 @Composable
 private fun stringResource(id: Int): String = LocalContext.current.getString(id)
+
+/** Below API 33 the notification permission does not exist and is implicitly held. */
+private fun hasNotificationPermission(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
