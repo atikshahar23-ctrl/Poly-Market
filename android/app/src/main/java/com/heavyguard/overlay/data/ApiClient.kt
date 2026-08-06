@@ -7,6 +7,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.sse.EventSource
 import okhttp3.sse.EventSourceListener
 import okhttp3.sse.EventSources
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
@@ -150,6 +151,88 @@ class ApiClient(
                             )
                         )
                     }
+                }
+            }
+        })
+    }
+
+    /**
+     * Ask the two analysts for their next exchange, optionally answering
+     * something the trader just said.
+     *
+     * `history` is sent so they do not restate the same point every cycle. The
+     * server trims it as well — this is a convenience, not a trust boundary.
+     */
+    fun dialogue(
+        symbol: String,
+        interval: String,
+        userMessage: String?,
+        history: List<Turn>,
+        onResult: (Dialogue) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val hist = JSONArray()
+        history.takeLast(6).forEach {
+            hist.put(JSONObject().put("speaker", it.speaker).put("text", it.text))
+        }
+        val body = JSONObject()
+            .put("symbol", symbol)
+            .put("interval", interval)
+            .put("history", hist)
+            .apply { userMessage?.let { put("userMessage", it) } }
+            .toString()
+            .toRequestBody("application/json".toMediaType())
+
+        val req = Request.Builder()
+            .url("$baseUrl/api/overlay/dialogue")
+            .post(body)
+            .apply { tokenProvider()?.let { header("Authorization", "Bearer $it") } }
+            .build()
+
+        http.newCall(req).enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                onError(e.message ?: "אין חיבור לשרת")
+            }
+
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                response.use {
+                    val text = it.body?.string()
+                    if (!it.isSuccessful || text == null) {
+                        // Name the one failure that is almost certainly a
+                        // deployment mistake rather than a transient fault: a
+                        // 404 means the server is running code that predates
+                        // these endpoints, and "server unavailable" would send
+                        // the reader hunting in entirely the wrong place.
+                        onError(
+                            if (it.code == 404) "השרת לא מכיר את /api/overlay — הקוד לא פרוס"
+                            else "השרת לא זמין (${it.code})",
+                        )
+                        return
+                    }
+                    var failed: String? = null
+                    runCatching {
+                        val o = JSONObject(text)
+                        val arr = o.optJSONArray("turns")
+                        val turns = buildList {
+                            for (i in 0 until (arr?.length() ?: 0)) {
+                                val t = arr!!.getJSONObject(i)
+                                val line = t.optString("text").trim()
+                                if (line.isNotEmpty()) add(Turn(t.optString("speaker", "tal"), line))
+                            }
+                        }
+                        if (turns.isEmpty()) {
+                            failed = "לא התקבלה תשובה"
+                        } else {
+                            onResult(
+                                Dialogue(
+                                    turns = turns,
+                                    signal = o.optString("signal", "hold"),
+                                    confidence = o.optDouble("confidence", 0.0),
+                                )
+                            )
+                        }
+                    }.onFailure { failed = "תשובה לא תקינה מהשרת" }
+                    failed?.let(onError)
                 }
             }
         })

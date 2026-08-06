@@ -8,68 +8,81 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.graphics.PixelFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
-import android.view.Gravity
-import android.view.WindowManager
 import com.heavyguard.overlay.MainActivity
 import com.heavyguard.overlay.R
 import com.heavyguard.overlay.capture.ScreenCapturer
 import com.heavyguard.overlay.data.OverlayRepository
-import com.heavyguard.overlay.data.Prefs
-import com.heavyguard.overlay.ui.OverlayView
+import com.heavyguard.overlay.data.Turn
+import com.heavyguard.overlay.voice.Narrator
+import com.heavyguard.overlay.voice.VoiceInput
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
- * The overlay's host: a foreground service that owns the floating window, the
- * screen capture session, and the data feed.
+ * The two analysts, running in the background.
  *
- * Ordering here is not stylistic. On Android 14+ the MediaProjection token
- * cannot be redeemed until a foreground service of type `mediaProjection` is
- * already running — `getMediaProjection()` throws SecurityException otherwise.
- * So: startForeground() first, projection second. The reverse order is the
- * single most common way this class fails on a modern device.
+ * There is no floating window any more, and that is the design rather than a
+ * simplification. A permanent panel over a trading app costs screen space AND
+ * — because Android drops any touch that another window obscures — costs the
+ * trader the ability to tap what is underneath it. Audio costs neither. The
+ * trader looks at their own chart, uninterrupted, and listens.
+ *
+ * Ordering note that survives from the windowed version: on Android 14+ the
+ * MediaProjection token cannot be redeemed until a foreground service of type
+ * `mediaProjection` is already running, so startForeground() comes first.
+ * Screen capture is still here for one purpose only — knowing WHICH chart is
+ * on screen. Every number is fetched from the exchange through the API.
  */
 class OverlayService : Service() {
 
     companion object {
         const val ACTION_START = "com.heavyguard.overlay.START"
         const val ACTION_STOP = "com.heavyguard.overlay.STOP"
+        const val ACTION_TALK = "com.heavyguard.overlay.TALK"
         const val EXTRA_RESULT_CODE = "resultCode"
         const val EXTRA_RESULT_DATA = "resultData"
 
         private const val CHANNEL_ID = "overlay_status"
         private const val NOTIFICATION_ID = 4711
+
+        /**
+         * Gap between unprompted exchanges. Each one is an LLM call and ~15
+         * seconds of speech; at 30s they would talk over their own last line
+         * and the trader would mute the app within minutes.
+         */
+        private const val DIALOGUE_INTERVAL_MS = 60_000L
     }
 
-    private lateinit var windowManager: WindowManager
-    private var overlayView: OverlayView? = null
     private var projection: MediaProjection? = null
     private var capturer: ScreenCapturer? = null
     private var scope: CoroutineScope? = null
-    private var feedJob: Job? = null
+    private var loopJob: Job? = null
 
-    /**
-     * Android 14 requires a registered callback on every MediaProjection.
-     * Without it the projection is torn down almost immediately with a
-     * confusing "no callback registered" message in logcat.
-     */
+    private var narrator: Narrator? = null
+    private var voiceInput: VoiceInput? = null
+
+    /** What has been said recently, so they do not repeat themselves. */
+    private val history = ArrayDeque<Turn>()
+    private var status: String = ""
+    private var speaking = false
+
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
-            // The user revoked the capture from the system UI. Keep the overlay
-            // alive — it still has the API feed, which is where the numbers
-            // come from anyway — and just stop reading the screen.
+            // The user revoked capture from the system UI. The analysts keep
+            // working — capture only ever supplied the symbol, and that can be
+            // set by hand.
             capturer?.stop()
             capturer = null
-            overlayView?.setCaptureAvailable(false)
         }
     }
 
@@ -80,6 +93,10 @@ class OverlayService : Service() {
             ACTION_STOP -> {
                 stopSelf()
                 return START_NOT_STICKY
+            }
+            ACTION_TALK -> {
+                startListening()
+                return START_STICKY
             }
         }
 
@@ -103,94 +120,156 @@ class OverlayService : Service() {
             }
         }
 
-        showOverlay()
-        // startFeed() creates the coroutine scope that startCapture()'s frame
-        // callback posts onto — so it has to come first, or the first frames
-        // are silently dropped on a null scope.
+        startVoice()
+        // startFeed() creates the scope the capture callback posts onto, so it
+        // has to come first or the first frames land on a null scope.
         startFeed()
         startCapture()
+        startDialogueLoop()
         return START_STICKY
     }
 
-    // ── the floating window ────────────────────────────────────────────────
+    // ── voice ──────────────────────────────────────────────────────────────
 
-    private fun showOverlay() {
-        if (overlayView != null) return
-        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-
-        val type =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            } else {
-                @Suppress("DEPRECATION")
-                WindowManager.LayoutParams.TYPE_PHONE
+    private fun startVoice() {
+        if (narrator != null) return
+        narrator = Narrator(this).also { n ->
+            n.listener = object : Narrator.Listener {
+                override fun onIdle() {
+                    speaking = false
+                }
             }
-
-        // The window is a STRIP, not the screen. Android marks a touch as
-        // obscured whenever another window overlaps it, and exchange apps call
-        // setFilterTouchesWhenObscured(true) — so they drop every obscured
-        // touch. FLAG_NOT_TOUCHABLE does NOT save us here: it stops this window
-        // consuming touches, but the window still obscures, and the app below
-        // still refuses them. A MATCH_PARENT height therefore makes the whole
-        // exchange app untappable. Only the banner's own height may be covered.
-        val heightPx = (OverlayView.HEIGHT_DP * resources.displayMetrics.density).toInt()
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            heightPx,
-            type,
-            // NOT_FOCUSABLE keeps the keyboard and back button with the app
-            // underneath. NOT_TOUCHABLE lets taps inside the strip fall through
-            // to it too — necessary, but as noted above not sufficient alone.
-            // No FLAG_LAYOUT_NO_LIMITS: the strip should respect the status and
-            // navigation bars rather than tuck underneath them.
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = when (Prefs.position(this@OverlayService)) {
-                Prefs.POS_BOTTOM -> Gravity.BOTTOM or Gravity.START
-                else -> Gravity.TOP or Gravity.START
-            }
+            n.start()
         }
-
-        overlayView = OverlayView(this).also { windowManager.addView(it, params) }
+        voiceInput = VoiceInput(this)
     }
 
-    // ── screen capture ─────────────────────────────────────────────────────
+    /**
+     * The trader pressed "דבר" on the notification.
+     *
+     * The narrator is silenced first, and not only for politeness: the
+     * recogniser hears the phone's own speaker, and would otherwise transcribe
+     * the analysts back to themselves as if the trader had said it.
+     */
+    private fun startListening() {
+        val vi = voiceInput ?: return
+        narrator?.stop()
+        speaking = false
+        setStatus(getString(R.string.listening))
+
+        vi.listen(object : VoiceInput.Listener {
+            override fun onHeard(text: String) {
+                setStatus(text)
+                requestDialogue(userMessage = text)
+            }
+
+            override fun onFailed(reason: String) {
+                setStatus(reason)
+            }
+        })
+    }
+
+    // ── the conversation ───────────────────────────────────────────────────
+
+    private fun startDialogueLoop() {
+        if (loopJob != null) return
+        val s = scope ?: return
+        loopJob = s.launch {
+            while (isActive) {
+                requestDialogue(userMessage = null)
+                delay(DIALOGUE_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun requestDialogue(userMessage: String?) {
+        // Never stack a new exchange on top of one still being spoken — an
+        // unprompted round can wait, but a direct question cannot, so it
+        // overrides.
+        if (speaking && userMessage == null) return
+        if (userMessage != null) narrator?.stop()
+
+        OverlayRepository.requestDialogue(
+            userMessage = userMessage,
+            history = history.toList(),
+            onResult = { dialogue ->
+                speaking = true
+                setStatus(dialogue.turns.firstOrNull()?.text ?: "")
+                dialogue.turns.forEach { t ->
+                    narrator?.say(t.speaker, t.text)
+                    history.addLast(t)
+                    while (history.size > 6) history.removeFirst()
+                }
+            },
+            onError = { message -> setStatus(message) },
+        )
+    }
+
+    // ── screen capture (symbol detection only) ─────────────────────────────
 
     private fun startCapture() {
         val p = projection ?: return
         if (capturer != null) return
         capturer = ScreenCapturer(this, p).also { c ->
-            // 2–3 frames a second is plenty to notice that the user switched
-            // symbol or timeframe, and it is the difference between a warm
-            // phone and a hot one. This never reads prices off the screen —
-            // those come from the API.
             c.start(fps = 2) { frame ->
-                overlayView?.setCaptureAvailable(!frame.isBlank)
                 if (frame.isBlank) return@start
-                scope?.launch {
-                    OverlayRepository.onFrame(frame)
-                }
+                scope?.launch { OverlayRepository.onFrame(frame) }
             }
         }
     }
-
-    // ── the data feed ──────────────────────────────────────────────────────
 
     private fun startFeed() {
         if (scope != null) return
         val s = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         scope = s
-        feedJob = s.launch {
+        s.launch {
             OverlayRepository.stream().collect { state ->
-                overlayView?.post { overlayView?.render(state) }
+                // Only the symbol and connection state are surfaced now; the
+                // numbers are spoken, not displayed.
+                if (state.error != null) setStatus(state.error)
             }
         }
     }
 
     // ── notification ───────────────────────────────────────────────────────
+
+    /**
+     * The notification is the app's ONLY visible surface, so it carries the
+     * controls: what was last said, a button to talk back, and a way out.
+     */
+    private fun setStatus(text: String) {
+        status = text
+        val nm = getSystemService(NotificationManager::class.java)
+        runCatching { nm.notify(NOTIFICATION_ID, buildNotification()) }
+    }
+
+    private fun buildNotification(): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val talk = PendingIntent.getService(
+            this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_TALK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 2, Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+
+        return Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle(getString(R.string.notif_title))
+            .setContentText(status.ifBlank { getString(R.string.notif_text) })
+            // The last line can easily be longer than one notification row, and
+            // a truncated verdict is worse than none.
+            .setStyle(Notification.BigTextStyle().bigText(status.ifBlank { getString(R.string.notif_text) }))
+            .setSmallIcon(R.drawable.ic_stat_overlay)
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(null, getString(R.string.talk), talk).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
+            .setOngoing(true)
+            .build()
+    }
 
     private fun startForegroundCompat() {
         val nm = getSystemService(NotificationManager::class.java)
@@ -199,32 +278,14 @@ class OverlayService : Service() {
                 NotificationChannel(
                     CHANNEL_ID,
                     getString(R.string.channel_name),
-                    // LOW: the notification is legally required to exist and be
-                    // visible, but it must never buzz — it sits there for the
-                    // whole session.
+                    // LOW: required to exist and stay visible, but it updates
+                    // every time someone speaks — it must never make a sound.
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply { setShowBadge(false) }
             )
         }
 
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val stop = PendingIntent.getService(
-            this, 1, Intent(this, OverlayService::class.java).setAction(ACTION_STOP),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-
-        val n: Notification = Notification.Builder(this, CHANNEL_ID)
-            .setContentTitle(getString(R.string.notif_title))
-            .setContentText(getString(R.string.notif_text))
-            .setSmallIcon(R.drawable.ic_stat_overlay)
-            .setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, getString(R.string.stop), stop).build())
-            .setOngoing(true)
-            .build()
-
+        val n = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
         } else {
@@ -233,17 +294,19 @@ class OverlayService : Service() {
     }
 
     override fun onDestroy() {
-        feedJob?.cancel()
+        loopJob?.cancel()
         scope?.cancel()
         scope = null
+        voiceInput?.cancel()
+        voiceInput = null
+        narrator?.shutdown()
+        narrator = null
         capturer?.stop()
         capturer = null
         // Unregister before stop(), or the callback can fire into a dead service.
         projection?.unregisterCallback(projectionCallback)
         projection?.stop()
         projection = null
-        overlayView?.let { runCatching { windowManager.removeView(it) } }
-        overlayView = null
         super.onDestroy()
     }
 }

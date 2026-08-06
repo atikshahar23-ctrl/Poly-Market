@@ -6,10 +6,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -25,18 +23,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.heavyguard.overlay.data.OverlayRepository
-import com.heavyguard.overlay.data.Prefs
 import com.heavyguard.overlay.service.OverlayService
 
 /**
- * Setup screen. Three permissions have to be granted before the overlay can
- * run, and two of them cannot be requested the normal way:
+ * Setup screen — used once, then never again. The app has no UI while running;
+ * the analysts are audio and the notification is the only control surface.
  *
- *  - SYSTEM_ALERT_WINDOW is granted from a Settings screen, not a dialog.
- *  - MediaProjection consent is a system dialog that MUST be re-shown every
- *    time the capture starts. There is no "remember this" — that is an
- *    Android privacy guarantee, not something to engineer around.
- *  - POST_NOTIFICATIONS (API 33+) gates the foreground-service notification.
+ * Two permissions matter here, and neither is a plain dialog:
+ *  - MediaProjection consent is a system dialog that MUST be re-shown on every
+ *    start. There is no "remember this" — that is an Android privacy
+ *    guarantee, not something to engineer around.
+ *  - POST_NOTIFICATIONS (API 33+) gates the foreground-service notification,
+ *    which is where the "talk" button lives — so denying it costs the trader
+ *    the ability to ask questions, not just a status line.
+ *
+ * SYSTEM_ALERT_WINDOW is deliberately gone. Nothing is drawn over other apps.
  */
 class MainActivity : ComponentActivity() {
 
@@ -50,28 +51,25 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun SetupScreen() {
     val context = LocalContext.current
-    var canOverlay by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
     var running by remember { mutableStateOf(false) }
     var symbol by remember { mutableStateOf("BTCUSDT") }
     var interval by remember { mutableStateOf("15m") }
-    var position by remember { mutableStateOf(Prefs.position(context)) }
-    var canNotify by remember { mutableStateOf(hasNotificationPermission(context)) }
+    var canNotify by remember { mutableStateOf(hasPermission(context, NOTIFICATIONS)) }
+    var canRecord by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        // The service starts either way — the notification just won't show.
-        // But the row has to reflect reality, or a permission the user already
-        // granted still reads as outstanding and they keep tapping it.
-        canNotify = granted
-    }
+    ) { granted -> canNotify = granted }
+
+    val micLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted -> canRecord = granted }
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        // A denied consent is a normal outcome, not an error — start the
-        // overlay anyway in API-only mode. Everything except symbol
-        // auto-detection still works.
+        // A denied consent is a normal outcome, not an error — start anyway.
+        // Capture only ever supplied the symbol, and that is set above.
         val intent = Intent(context, OverlayService::class.java).apply {
             action = OverlayService.ACTION_START
             if (result.resultCode == Activity.RESULT_OK && result.data != null) {
@@ -83,10 +81,6 @@ private fun SetupScreen() {
         running = true
     }
 
-    val overlayLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { canOverlay = Settings.canDrawOverlays(context) }
-
     Scaffold(topBar = { TopAppBar(title = { Text(stringResource(R.string.app_name)) }) }) { pad ->
         Column(
             Modifier.padding(pad).padding(20.dp).verticalScroll(rememberScrollState()),
@@ -94,51 +88,17 @@ private fun SetupScreen() {
         ) {
             Text(stringResource(R.string.setup_intro), style = MaterialTheme.typography.bodyMedium)
 
-            // 1 — overlay permission
-            PermissionRow(
-                label = stringResource(R.string.perm_overlay),
-                granted = canOverlay,
-                onGrant = {
-                    overlayLauncher.launch(
-                        Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}"),
-                        )
-                    )
-                },
-            )
-
-            // 2 — notification permission (API 33+)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 PermissionRow(
                     label = stringResource(R.string.perm_notifications),
                     granted = canNotify,
-                    onGrant = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    onGrant = { notifLauncher.launch(NOTIFICATIONS) },
                 )
             }
-
-            HorizontalDivider()
-
-            // Where the banner sits is a real decision, not decoration: the
-            // strip blocks touches for whatever is under it, because trading
-            // apps ignore any touch that another window obscures.
-            Text(stringResource(R.string.position), style = MaterialTheme.typography.labelLarge)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                val options = listOf(
-                    Prefs.POS_TOP to stringResource(R.string.position_top),
-                    Prefs.POS_BOTTOM to stringResource(R.string.position_bottom),
-                )
-                options.forEachIndexed { index, (value, label) ->
-                    SegmentedButton(
-                        selected = position == value,
-                        onClick = { position = value; Prefs.setPosition(context, value) },
-                        shape = SegmentedButtonDefaults.itemShape(index, options.size),
-                    ) { Text(label) }
-                }
-            }
-            Text(
-                stringResource(R.string.position_hint),
-                style = MaterialTheme.typography.bodySmall,
+            PermissionRow(
+                label = stringResource(R.string.perm_microphone),
+                granted = canRecord,
+                onGrant = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
             )
 
             HorizontalDivider()
@@ -164,7 +124,7 @@ private fun SetupScreen() {
                     // persists this grant.
                     projectionLauncher.launch(mpm.createScreenCaptureIntent())
                 },
-                enabled = canOverlay && !running,
+                enabled = !running,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.start)) }
 
@@ -178,6 +138,8 @@ private fun SetupScreen() {
                 },
                 enabled = running, modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.stop)) }
+
+            Text(stringResource(R.string.talk_hint), style = MaterialTheme.typography.bodySmall)
 
             HorizontalDivider()
             Text(
@@ -204,8 +166,11 @@ private fun PermissionRow(label: String, granted: Boolean, onGrant: () -> Unit) 
 @Composable
 private fun stringResource(id: Int): String = LocalContext.current.getString(id)
 
-/** Below API 33 the notification permission does not exist and is implicitly held. */
-private fun hasNotificationPermission(context: Context): Boolean =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-        PackageManager.PERMISSION_GRANTED
+/** Named separately because the constant does not exist below API 33. */
+private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
+
+/** A permission that does not exist on this API level is implicitly held. */
+private fun hasPermission(context: Context, permission: String): Boolean {
+    if (permission == NOTIFICATIONS && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+    return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}

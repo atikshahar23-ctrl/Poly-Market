@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Draw the overlay window over other apps. Not a runtime permission —
-         it is granted from a Settings screen, so it must be requested with an
-         Intent rather than requestPermissions(). -->
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- No SYSTEM_ALERT_WINDOW: this app draws nothing over other apps. The
+         analysts are heard, not seen, which removes both the screen cost and
+         the touch-obscuring problem any floating window creates. -->
+
+    <!-- The trader talks back to the analysts. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -18,6 +20,20 @@
     <!-- API 33+: the persistent notification the foreground service is
          required to show is itself gated behind a runtime permission. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- API 30+ hides other packages by default, and BOTH speech engines are
+         other packages. Without these two entries TextToSpeech reports "no
+         engine installed" and SpeechRecognizer.isRecognitionAvailable() returns
+         false on a device that has both — a failure that looks like a broken
+         phone rather than a missing manifest declaration. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:name=".OverlayApp"

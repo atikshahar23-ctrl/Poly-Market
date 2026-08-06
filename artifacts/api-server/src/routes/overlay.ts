@@ -2,6 +2,7 @@ import { Router, type IRouter } from "express";
 import { fetchBinanceData } from "../lib/binance";
 import { analyseSymbol } from "../lib/overlayAnalysis";
 import { generateCommentary, type Commentary } from "../lib/claudeAgent";
+import { generateDialogue, SPEAKERS, type Turn } from "../lib/dialogueAgent";
 import { expensiveRateLimit } from "../lib/rateLimiter";
 
 /**
@@ -65,6 +66,47 @@ router.post("/overlay/commentary", expensiveRateLimit, async (req, res): Promise
     // The overlay must degrade to "technicals only" rather than go blank —
     // it's drawing over a live chart.
     res.status(502).json({ error: "Commentary unavailable" });
+  }
+});
+
+/**
+ * Two analysts discussing the chart, for the device to speak aloud — and the
+ * trader's own questions answered inside the same conversation.
+ *
+ * Same anti-tampering rule as `/commentary`: the device sends the symbol, never
+ * the indicator values. `userMessage` is the one field that is genuinely the
+ * user's, and it is passed to the model as content, never interpolated into any
+ * upstream URL or query.
+ */
+router.post("/overlay/dialogue", expensiveRateLimit, async (req, res): Promise<void> => {
+  const p = parseParams(req.body);
+  if (!p) {
+    res.status(400).json({ error: "Invalid symbol or interval" });
+    return;
+  }
+  const body = (req.body ?? {}) as Record<string, unknown>;
+
+  // Bound both inputs before they reach the model: an unbounded question or a
+  // client-supplied "history" is otherwise a free way to inflate our token bill.
+  const userMessage =
+    typeof body.userMessage === "string" ? body.userMessage.slice(0, 500) : null;
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .slice(-6)
+    .filter(
+      (t: unknown): t is Turn =>
+        !!t &&
+        typeof (t as Turn).text === "string" &&
+        (SPEAKERS as readonly string[]).includes((t as Turn).speaker),
+    )
+    .map((t) => ({ speaker: t.speaker, text: t.text.slice(0, 400) }));
+
+  try {
+    const analysis = await analyseSymbol(p.symbol, p.interval);
+    const dialogue = await generateDialogue(analysis, { userMessage, history });
+    res.json({ ...dialogue, analysis });
+  } catch (err) {
+    req.log.error({ err }, "overlay dialogue failed");
+    res.status(502).json({ error: "Dialogue unavailable" });
   }
 });
 

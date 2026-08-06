@@ -26,6 +26,15 @@ data class Commentary(
     val reasoning: String,
 )
 
+/** One analyst's line. `speaker` is "tal" or "amit" — the device maps it to a voice. */
+data class Turn(val speaker: String, val text: String)
+
+data class Dialogue(
+    val turns: List<Turn>,
+    val signal: String,
+    val confidence: Double,
+)
+
 data class OverlayState(
     val symbol: String = "BTCUSDT",
     val interval: String = "15m",
@@ -113,5 +122,37 @@ object OverlayRepository {
 
     fun setCaptureAvailable(available: Boolean) {
         _state.value = _state.value.copy(captureAvailable = available)
+    }
+
+    /**
+     * Ask the analysts for their next exchange about whatever chart is current.
+     *
+     * The symbol is resolved here rather than passed in, so the caller cannot
+     * request commentary about one asset while the trader is looking at
+     * another — the whole promise of the app is that it is talking about the
+     * chart on screen.
+     */
+    fun requestDialogue(
+        userMessage: String?,
+        history: List<Turn>,
+        onResult: (Dialogue) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val c = api ?: run { onError("השירות לא אותחל"); return }
+        val s = _state.value
+        c.dialogue(
+            symbol = s.symbol,
+            interval = s.interval,
+            userMessage = userMessage,
+            history = history,
+            onResult = { d ->
+                _state.value = _state.value.copy(connected = true, error = null)
+                onResult(d)
+            },
+            onError = { msg ->
+                _state.value = _state.value.copy(error = msg)
+                onError(msg)
+            },
+        )
     }
 }
