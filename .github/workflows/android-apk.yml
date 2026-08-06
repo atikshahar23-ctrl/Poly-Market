@@ -1,0 +1,45 @@
+# Builds an installable APK of the Trading Overlay app in the cloud, so no
+# Android SDK or Android Studio is needed on anyone's machine. The finished
+# file is attached to the run under "Artifacts".
+
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      apiBase:
+        description: "API the app talks to (e.g. https://heavyguard.com)"
+        required: false
+        default: "https://heavyguard.com"
+  push:
+    branches: ["**"]
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # AGP 8.7 targets Java 17. The runner defaults to a newer JDK, and a
+      # mismatch here surfaces as an unrelated-looking Kotlin daemon error.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: android
+        run: ./gradlew :app:assembleDebug -PapiBase="${{ inputs.apiBase || 'https://heavyguard.com' }}" --stacktrace
+
+      # Debug APKs are signed with the auto-generated debug keystore, so this
+      # installs directly on a phone — no signing setup, no Play Store.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: trading-overlay-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
