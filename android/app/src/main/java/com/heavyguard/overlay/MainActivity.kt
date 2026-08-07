@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -66,6 +67,9 @@ private fun SetupScreen() {
     var rate by remember { mutableStateOf(Prefs.rate(context)) }
     var position by remember { mutableStateOf(Prefs.position(context)) }
     var pinSymbol by remember { mutableStateOf(false) }
+    // Re-read on every recomposition: the grant happens in Android's settings,
+    // so the only signal we get is the user coming back to this screen.
+    val a11yOn = isAccessibilityOn(context)
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -105,6 +109,21 @@ private fun SetupScreen() {
                     onGrant = { notifLauncher.launch(NOTIFICATIONS) },
                 )
             }
+            // The one that decides whether they see your chart at all. It is
+            // granted from Android's own settings screen, like the overlay
+            // permission used to be — there is no in-app dialog for it.
+            PermissionRow(
+                label = stringResource(R.string.perm_accessibility),
+                granted = a11yOn,
+                onGrant = {
+                    context.startActivity(
+                        Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                },
+            )
+            Text(stringResource(R.string.a11y_hint), style = MaterialTheme.typography.bodySmall)
+
             PermissionRow(
                 label = stringResource(R.string.perm_microphone),
                 granted = canRecord,
@@ -266,6 +285,15 @@ private fun stringResource(id: Int): String = LocalContext.current.getString(id)
 private const val NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS"
 
 /** A permission that does not exist on this API level is implicitly held. */
+/** Android exposes this only as a colon-separated string of component names. */
+private fun isAccessibilityOn(context: Context): Boolean = runCatching {
+    val want = context.packageName + "/" +
+        com.heavyguard.overlay.vision.ChartAccessibilityService::class.java.name
+    Settings.Secure.getString(
+        context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES,
+    ).orEmpty().split(':').any { it.equals(want, ignoreCase = true) }
+}.getOrDefault(false)
+
 private fun hasPermission(context: Context, permission: String): Boolean {
     if (permission == NOTIFICATIONS && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
     return ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED

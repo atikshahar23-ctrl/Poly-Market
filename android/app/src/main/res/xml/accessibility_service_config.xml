@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Reads the symbol and timeframe from the trading app's view tree.
+
+  packageNames is deliberately NOT restricted to one exchange: the trader may
+  use Binance, Bybit or a broker app, and a hardcoded list would silently fail
+  on the others. canRetrieveWindowContent is the capability that matters;
+  everything else is kept off.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowContentChanged|typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackSpoken"
+    android:canRetrieveWindowContent="true"
+    android:notificationTimeout="500"
+    android:description="@string/a11y_description"
+    android:settingsActivity="com.heavyguard.overlay.MainActivity" />

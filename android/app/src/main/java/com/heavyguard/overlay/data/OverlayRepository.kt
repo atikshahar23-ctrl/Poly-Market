@@ -133,6 +133,24 @@ object OverlayRepository {
         })
     }
 
+    /**
+     * The accessibility service reported the chart on screen. This is the only
+     * detection path that survives an exchange app's FLAG_SECURE, so it
+     * outranks anything the (now vestigial) capture path would say.
+     */
+    fun onDetected(symbol: String, interval: String?) {
+        if (manualSymbol != null) return          // an explicit pin still wins
+        val s = _state.value
+        val iv = interval ?: s.interval
+        if (symbol == s.symbol && iv == s.interval) return
+        lastSpokenChart = null                    // make them confirm it out loud
+        _state.value = s.copy(symbol = symbol, interval = iv)
+    }
+
+    fun setDetectionAvailable(on: Boolean) {
+        _state.value = _state.value.copy(captureAvailable = on)
+    }
+
     fun setCaptureAvailable(available: Boolean) {
         _state.value = _state.value.copy(captureAvailable = available)
     }

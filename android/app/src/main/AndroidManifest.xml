@@ -57,6 +57,26 @@
         <!-- foregroundServiceType MUST be declared here as well as passed to
              startForeground(); Android 14 cross-checks the two and throws if
              the manifest doesn't claim the type. -->
+        <!--
+          Reads which chart is open from the view tree. This is the only
+          mechanism that works over an exchange app: FLAG_SECURE blanks screen
+          CAPTURE, but not the accessibility node tree. BIND_ACCESSIBILITY_SERVICE
+          must be the permission and the intent filter must be exact, or the
+          service never appears in Android's accessibility list at all.
+        -->
+        <service
+            android:name=".vision.ChartAccessibilityService"
+            android:exported="true"
+            android:label="@string/a11y_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
         <service
             android:name=".service.OverlayService"
             android:exported="false"
