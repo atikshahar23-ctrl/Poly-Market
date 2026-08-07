@@ -20,7 +20,8 @@ import java.util.concurrent.TimeUnit
  * gets back the finished commentary.
  */
 class ApiClient(
-    private val baseUrl: String,
+    /** Read per request, not captured once — the user can change it at runtime. */
+    private val baseUrl: () -> String,
     /** Clerk session token, refreshed by the app; may be null while signed out. */
     private val tokenProvider: () -> String?,
 ) {
@@ -48,7 +49,7 @@ class ApiClient(
     fun connect(symbol: String, interval: String, listener: Listener) {
         source?.cancel()
         val req = Request.Builder()
-            .url("$baseUrl/api/overlay/stream?symbol=$symbol&interval=$interval")
+            .url("${baseUrl()}/api/overlay/stream?symbol=$symbol&interval=$interval")
             .header("Accept", "text/event-stream")
             .apply { tokenProvider()?.let { header("Authorization", "Bearer $it") } }
             .build()
@@ -125,7 +126,7 @@ class ApiClient(
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("$baseUrl/api/overlay/commentary")
+            .url("${baseUrl()}/api/overlay/commentary")
             .post(body)
             .apply { tokenProvider()?.let { header("Authorization", "Bearer $it") } }
             .build()
@@ -184,7 +185,7 @@ class ApiClient(
             .toRequestBody("application/json".toMediaType())
 
         val req = Request.Builder()
-            .url("$baseUrl/api/overlay/dialogue")
+            .url("${baseUrl()}/api/overlay/dialogue")
             .post(body)
             .apply { tokenProvider()?.let { header("Authorization", "Bearer $it") } }
             .build()

@@ -8,6 +8,8 @@ import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.heavyguard.overlay.data.OverlayRepository
+import com.heavyguard.overlay.data.Prefs
 import com.heavyguard.overlay.service.OverlayService
 
 /**
@@ -56,6 +59,8 @@ private fun SetupScreen() {
     var interval by remember { mutableStateOf("15m") }
     var canNotify by remember { mutableStateOf(hasPermission(context, NOTIFICATIONS)) }
     var canRecord by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
+    var apiBase by remember { mutableStateOf(Prefs.apiBase(context)) }
+    var probe by remember { mutableStateOf("") }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -100,6 +105,44 @@ private fun SetupScreen() {
                 granted = canRecord,
                 onGrant = { micLauncher.launch(Manifest.permission.RECORD_AUDIO) },
             )
+
+            HorizontalDivider()
+
+            // The server address is editable because guessing it from here cost
+            // several full build/install cycles. A wrong address should cost a
+            // retype, not a release.
+            OutlinedTextField(
+                value = apiBase,
+                onValueChange = { apiBase = it; Prefs.setApiBase(context, it); probe = "" },
+                label = { Text(stringResource(R.string.api_base)) },
+                supportingText = { Text(stringResource(R.string.api_base_hint)) },
+                singleLine = true, modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                onClick = {
+                    probe = "…"
+                    // Tell the user what the server actually said, rather than
+                    // making them install an APK to find out.
+                    Thread {
+                        val url = Prefs.normalise(apiBase) + "/api/overlay/analysis?symbol=BTCUSDT&interval=15m"
+                        val msg = runCatching {
+                            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                            c.connectTimeout = 60000; c.readTimeout = 60000
+                            val code = c.responseCode
+                            c.disconnect()
+                            when {
+                                code in 200..299 -> "✓ מחובר — השרת עונה"
+                                code == 404 -> "✗ 404 — הכתובת קיימת אבל אין שם /api/overlay"
+                                code == 502 -> "✗ 502 — השרת שם, חסר מפתח AI"
+                                else -> "✗ השרת החזיר $code"
+                            }
+                        }.getOrElse { "✗ לא הצלחתי להתחבר: ${it.message}" }
+                        Handler(Looper.getMainLooper()).post { probe = msg }
+                    }.start()
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(stringResource(R.string.test_connection)) }
+            if (probe.isNotEmpty()) Text(probe, style = MaterialTheme.typography.bodySmall)
 
             HorizontalDivider()
 
