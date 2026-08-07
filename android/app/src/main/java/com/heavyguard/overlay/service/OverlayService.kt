@@ -77,6 +77,8 @@ class OverlayService : Service() {
     private var status: String = ""
     private var speaking = false
     private var speakingSince = 0L
+    private var reportedBlank = false
+    private var sawFrame = false
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -239,7 +241,20 @@ class OverlayService : Service() {
         if (capturer != null) return
         capturer = ScreenCapturer(this, p).also { c ->
             c.start(fps = 2) { frame ->
-                if (frame.isBlank) return@start
+                // A blank frame means the app underneath marks its window
+                // FLAG_SECURE — finance apps commonly do. Detection is then
+                // impossible, and staying silent about it is what made the
+                // analysts look broken: they sat on the default symbol while
+                // the trader watched something else entirely. Say it once.
+                if (frame.isBlank) {
+                    if (!reportedBlank) {
+                        reportedBlank = true
+                        setStatus(getString(R.string.capture_blocked))
+                    }
+                    return@start
+                }
+                if (reportedBlank) { reportedBlank = false }
+                sawFrame = true
                 scope?.launch { OverlayRepository.onFrame(frame) }
             }
         }
