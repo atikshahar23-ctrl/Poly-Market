@@ -37,9 +37,19 @@ class Narrator(private val context: Context) {
     var rate: Float = 1.0f
         set(v) { field = v.coerceIn(0.6f, 1.8f); }
 
-    /** Which voice pool to draw from. Changing it invalidates the picks. */
+    /**
+     * Which voice pool to draw from. Changing it invalidates the picks — the
+     * chosen Voice objects belong to the previous language and would keep
+     * speaking it.
+     */
     var english: Boolean = true
-        set(v) { if (field != v) { field = v; voices = null } }
+        set(v) {
+            if (field == v) return
+            field = v
+            voiceA = null; voiceB = null; voiceC = null
+            distinctVoices = false
+            if (ready) configure()
+        }
 
     private var tts: TextToSpeech? = null
     private var ready = false
