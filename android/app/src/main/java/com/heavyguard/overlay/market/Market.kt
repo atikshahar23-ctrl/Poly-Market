@@ -38,6 +38,8 @@ object Market {
         val bbMiddle: Double,
         val bbLower: Double,
         val atr: Double,
+        val macdHist: Double,
+        val volRatio: Double,     // last volume vs its own 20-bar average
         val levels: List<Level>,
         val pattern: String?,
         val trend: String,
@@ -98,10 +100,31 @@ object Market {
             rsi = rsi(close, 14),
             bbUpper = sma20 + 2 * sd, bbMiddle = sma20, bbLower = sma20 - 2 * sd,
             atr = atr(cs, 14),
+            macdHist = macdHistogram(close),
+            volRatio = run {
+                val avg = cs.takeLast(20).map { it.v }.average()
+                if (avg > 0) cs.last().v / avg else 1.0
+            },
             levels = levels(cs, price),
             pattern = pattern(cs),
             trend = if (e9 > e21) "עולה" else if (e9 < e21) "יורד" else "צידי",
         )
+    }
+
+    /**
+     * MACD histogram: the 12/26 spread minus its own 9-period EMA. The signal
+     * line must be seeded from the first DEFINED spread value — seeding it
+     * from a NaN-padded head poisons every later value, a mistake made once in
+     * this project's TypeScript twin.
+     */
+    private fun macdHistogram(v: List<Double>): Double {
+        if (v.size < 35) return 0.0
+        val f = ema(v, 12); val sl = ema(v, 26)
+        val n = minOf(f.size, sl.size)
+        val spread = (0 until n).map { f[f.size - n + it] - sl[sl.size - n + it] }
+        if (spread.size < 9) return 0.0
+        val sig = ema(spread, 9)
+        return spread.last() - sig.last()
     }
 
     // ── indicators ─────────────────────────────────────────────────────────
@@ -196,19 +219,37 @@ object Market {
     private fun n(v: Double): String =
         if (v >= 1000) String.format("%,.0f", v) else if (v >= 1) String.format("%.2f", v) else String.format("%.5f", v)
 
-    /** The evidence block handed to the analysts. Numbers only, no verdicts. */
-    fun evidence(s: Snapshot): String = buildString {
+    /**
+     * The evidence block handed to the analysts. Numbers only, no verdicts.
+     *
+     * @param inPosition what the trader actually holds. This is stated
+     *   EXPLICITLY even when it is "nothing", because leaving it out is what
+     *   made the analysts invent a position that did not exist — a model given
+     *   no fact about a thing it needs will supply one.
+     */
+    fun evidence(s: Snapshot, inPosition: String?): String = buildString {
         appendLine("נכס: ${s.symbol} · טווח: ${s.interval}")
         appendLine("מחיר: ${n(s.price)} · שינוי בחלון: ${String.format("%+.2f", s.changePct)}%")
         appendLine("מגמה לפי EMA: ${s.trend} (EMA9 ${n(s.ema9)} מול EMA21 ${n(s.ema21)})")
         appendLine("RSI: ${String.format("%.1f", s.rsi)}")
+        appendLine("MACD היסטוגרמה: ${String.format("%+.5f", s.macdHist)} (${if (s.macdHist > 0) "חיובי" else "שלילי"})")
+        appendLine("ווליום בנר האחרון: ${String.format("%.1f", s.volRatio)}x מהממוצע")
         appendLine("בולינגר: עליון ${n(s.bbUpper)} · אמצע ${n(s.bbMiddle)} · תחתון ${n(s.bbLower)}")
         appendLine("ATR: ${n(s.atr)}")
         s.pattern?.let { appendLine("הנר האחרון: $it") }
         if (s.levels.isNotEmpty()) {
             appendLine("רמות: " + s.levels.joinToString(", ") {
-                "${if (it.support) "תמיכה" else "התנגדות"} ${n(it.price)} (${it.touches} נגיעות)"
+                val d = (it.price - s.price) / s.price * 100.0
+                "${if (it.support) "תמיכה" else "התנגדות"} ${n(it.price)} " +
+                    "(${it.touches} נגיעות, ${String.format("%+.2f", d)}% מהמחיר)"
             })
         }
+        // A stop is only meaningful next to volatility, so hand them the ATR
+        // multiple rather than making them invent a distance.
+        if (s.atr > 0) {
+            appendLine("סטופ טיפוסי של 1.5 ATR = ${n(s.atr * 1.5)} (${String.format("%.2f", s.atr * 1.5 / s.price * 100)}% מהמחיר)")
+        }
+        appendLine()
+        appendLine("*** מצב הסוחר: ${inPosition ?: "אין פוזיציה פתוחה. הוא לא בעסקה."} ***")
     }
 }

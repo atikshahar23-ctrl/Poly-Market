@@ -64,6 +64,7 @@ object OverlayRepository {
     private var api: ApiClient? = null
     private var lastOcrAt = 0L
     private var manualSymbol: String? = null
+    private var lastSpokenChart: String? = null
 
     fun attach(client: ApiClient) {
         // Kept only so the app object still compiles; nothing routes through it.
@@ -140,6 +141,8 @@ object OverlayRepository {
     fun requestDialogue(
         key: String,
         useGroq: Boolean,
+        english: Boolean,
+        inPosition: String?,
         userMessage: String?,
         history: List<Turn>,
         onResult: (Dialogue) -> Unit,
@@ -151,7 +154,17 @@ object OverlayRepository {
             val result = runCatching {
                 val candles = Market.fetch(s.symbol, s.interval)
                 val snap = Market.analyse(s.symbol, s.interval, candles)
-                snap to AlphaEngine.dialogue(key, useGroq, snap, history, userMessage)
+                // Confirm the chart out loud whenever it changed since the
+                // last exchange — the trader must be able to HEAR that the
+                // analysts are on the right asset.
+                val chartId = s.symbol + "/" + s.interval
+                val confirm = lastSpokenChart != chartId
+                lastSpokenChart = chartId
+                snap to AlphaEngine.dialogue(
+                    key, useGroq, snap, history, userMessage,
+                    english = english, inPosition = inPosition.takeIf { !it.isNullOrBlank() },
+                    confirmChart = confirm,
+                )
             }
             result.fold(
                 onSuccess = { (snap, d) ->

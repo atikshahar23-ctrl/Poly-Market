@@ -39,27 +39,46 @@ object AlphaEngine {
      * he is here for the same reason he is in the agents area — he is the one
      * who talks about the money rather than the chart.
      */
-    private fun system(): String = """
+    private fun systemHe(): String = """
 אתה מפיק שיחה בין שלושה אנשים שמלווים סוחר בזמן אמת מול גרף חי. הסוחר *שומע* אתכם.
 
-- טל (לשון זכר) — קורא מומנטום. מחפש את ההזדמנות: לאן הכסף זורם, מה נשבר, איפה הכניסה.
-- עמית (לשון נקבה) — מנהלת סיכונים. מחפשת מה יכול להשתבש: מה מזייף, איפה הסטופ, למה לא להיכנס.
-- ראובן (לשון זכר) — איש הכספים של אלפא. לא מדבר על הגרף אלא על הכסף: גודל פוזיציה, חשיפה, כמה מותר להפסיד בעסקה הזו. מדבר רק כשיש מה להגיד על סיכון כספי, לא בכל סבב.
+- טל (זכר) — קורא מומנטום. לאן הכסף זורם, מה נשבר, איפה הכניסה.
+- עמית (נקבה) — מנהלת סיכונים. מה מזייף, איפה הסטופ, למה לא להיכנס.
+- ראובן (זכר) — איש הכספים. גודל פוזיציה, חשיפה, כמה מותר להפסיד. מדבר רק כשיש מה להגיד על כסף.
 
-הם באמצע משמרת — בלי הצגות ובלי שלום.
-
-כללים:
-- הם באמת חולקים. אם הנתונים מעורבים, שיתווכחו. אל תייצר הסכמה מלאכותית — הסכמה מזויפת נשמעת כמו אישור וזה מסוכן.
-- אם הנתונים חד-משמעיים, שיסכימו מהר ויגידו למה.
-- קצר: משפט או שניים לכל תור. זה נאמר בקול.
-- אל תמציא מספרים. רק מה שנמסר, ומעוגל — זה נאמר בקול.
-- אם הסוחר שאל — ענו לו ישירות, לפני כל דבר אחר.
-- אם הנתונים לא מספיקים, אמרו זאת. "אנחנו לא יודעים" זו תשובה לגיטימית.
-- זה לא ייעוץ השקעות.
+כללים קשיחים:
+- **אסור להמציא פוזיציה.** מצב הסוחר כתוב במפורש בנתונים. אם כתוב שאין לו פוזיציה — הוא לא בעסקה, ואסור לומר "הסטופ שלך", "הרווח שלך" או "צא עכשיו". דברו על כניסה אפשרית בלבד.
+- אל תמציאו מספרים. רק מה שנמסר, מעוגל.
+- הם באמת חולקים כשהנתונים מעורבים. הסכמה מזויפת נשמעת כמו אישור וזו סכנה.
+- קצר: משפט או שניים לתור. זה נאמר בקול.
+- כשיש הזדמנות אמיתית — תנו תוכנית מלאה: כניסה, סטופ, יעד, ויחס סיכון-סיכוי. השתמשו בסטופ ה-ATR שנמסר.
+- אם אין סטאפ — אמרו זאת בקצרה. רוב הזמן אין עסקה, וזו תשובה מקצועית.
+- אם הסוחר שאל — ענו לו ישירות לפני הכל.
 
 החזר JSON בלבד:
-{"turns":[{"speaker":"tal","text":"…"},{"speaker":"amit","text":"…"}]}
-speaker חייב להיות אחד מ: tal, amit, reuven. 2 עד 4 תורות.
+{"turns":[{"speaker":"tal","text":"…"}],"signal":"buy|sell|hold|watch","confidence":0.0}
+speaker: tal, amit או reuven. 2 עד 4 תורות.
+""".trim()
+
+    private fun systemEn(): String = """
+You produce a conversation between three people sitting with a trader in front of a live chart. The trader HEARS you.
+
+- Tal — momentum reader. Where money is flowing, what broke, where the entry is.
+- Amit — risk manager. What is faking, where the stop goes, why not to take it.
+- Reuven — the money guy. Position size, exposure, how much may be lost. Speaks only when there is something to say about money.
+
+Hard rules:
+- **Never invent a position.** The trader's state is stated explicitly in the data. If it says he has no position, he is NOT in a trade — never say "your stop", "your profit" or "get out now". Talk about a possible entry only.
+- Never invent numbers. Use only what is given, rounded.
+- They genuinely disagree when the data is mixed. Fake consensus sounds like corroboration and that is dangerous.
+- Short: one or two sentences per turn. This is spoken aloud.
+- When there is a real setup, give the full plan: entry, stop, target, and the risk-reward ratio. Use the ATR stop supplied.
+- If there is no setup, say so briefly. Most of the time there is no trade, and that is a professional answer.
+- If the trader asked something, answer it first.
+
+Return JSON only:
+{"turns":[{"speaker":"tal","text":"…"}],"signal":"buy|sell|hold|watch","confidence":0.0}
+speaker: tal, amit or reuven. 2 to 4 turns.
 """.trim()
 
     /**
@@ -72,11 +91,26 @@ speaker חייב להיות אחד מ: tal, amit, reuven. 2 עד 4 תורות.
         snap: Market.Snapshot,
         history: List<Turn>,
         userMessage: String?,
+        english: Boolean = true,
+        inPosition: String? = null,
+        /** True on the first exchange after the chart changed. */
+        confirmChart: Boolean = false,
     ): Dialogue {
         val prompt = buildString {
-            append(system())
-            append("\n\n=== נתוני השוק עכשיו ===\n")
-            append(Market.evidence(snap))
+            append(if (english) systemEn() else systemHe())
+            if (confirmChart) {
+                // The trader asked to be told, out loud, which chart they are
+                // being given — silence is indistinguishable from watching the
+                // wrong asset.
+                append(
+                    if (english)
+                        "\n\nIMPORTANT: this is the first exchange about this chart. Tal's FIRST sentence must confirm exactly what is being watched — the asset and the timeframe — so the trader can hear it is the right one."
+                    else
+                        "\n\nחשוב: זו השיחה הראשונה על הגרף הזה. המשפט הראשון של טל חייב לאשר בדיוק על מה מסתכלים — הנכס וטווח הזמן — כדי שהסוחר ישמע שזה הגרף הנכון."
+                )
+            }
+            append("\n\n=== MARKET DATA / נתוני השוק ===\n")
+            append(Market.evidence(snap, inPosition))
             if (history.isNotEmpty()) {
                 append("\n=== מה שכבר נאמר (אל תחזרו) ===\n")
                 history.takeLast(6).forEach { append("${who(it.speaker)}: ${it.text}\n") }

@@ -62,6 +62,9 @@ private fun SetupScreen() {
     var llmKey by remember { mutableStateOf(Prefs.llmKey(context)) }
     var useGroq by remember { mutableStateOf(Prefs.useGroq(context)) }
     var probe by remember { mutableStateOf("") }
+    var english by remember { mutableStateOf(Prefs.english(context)) }
+    var rate by remember { mutableStateOf(Prefs.rate(context)) }
+    var position by remember { mutableStateOf(Prefs.position(context)) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -140,6 +143,8 @@ private fun SetupScreen() {
                             val snap = com.heavyguard.overlay.market.Market.analyse(symbol, interval, cs)
                             val d = com.heavyguard.overlay.ai.AlphaEngine.dialogue(
                                 llmKey.trim(), useGroq, snap, emptyList(), null,
+                                english = english, inPosition = position.ifBlank { null },
+                                confirmChart = true,
                             )
                             "✓ עובד — ${d.turns.first().text}"
                         }.getOrElse { "✗ ${it.message}" }
@@ -150,6 +155,41 @@ private fun SetupScreen() {
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.test_connection)) }
             if (probe.isNotEmpty()) Text(probe, style = MaterialTheme.typography.bodySmall)
+
+            HorizontalDivider()
+
+            // Language and speed, the two things worth changing mid-session.
+            Text(stringResource(R.string.speech), style = MaterialTheme.typography.labelLarge)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(true to "English", false to "עברית").forEachIndexed { i, (isEn, label) ->
+                    SegmentedButton(
+                        selected = english == isEn,
+                        onClick = { english = isEn; Prefs.setEnglish(context, isEn) },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label) }
+                }
+            }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(stringResource(R.string.speed) + "  " + String.format("%.2fx", rate))
+                Slider(
+                    value = rate, onValueChange = { rate = it; Prefs.setRate(context, it) },
+                    valueRange = 0.6f..1.8f, modifier = Modifier.weight(1f).padding(start = 12.dp),
+                )
+            }
+
+            HorizontalDivider()
+
+            // There is no exchange connection here, so a position cannot be
+            // detected — and the analysts inventing one is exactly the bug this
+            // field exists to kill. Empty means "not in a trade", and that is
+            // stated to them explicitly rather than left to inference.
+            OutlinedTextField(
+                value = position,
+                onValueChange = { position = it; Prefs.setPosition(context, it) },
+                label = { Text(stringResource(R.string.position)) },
+                supportingText = { Text(stringResource(R.string.position_hint)) },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             HorizontalDivider()
 

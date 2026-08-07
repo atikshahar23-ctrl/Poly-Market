@@ -19,5 +19,9 @@
     <string name="llm_key">מפתח AI</string>
     <string name="llm_key_hint">אותו מפתח שאתה משתמש בו באלפא. נשמר במכשיר בלבד ונשלח רק לספק שלו.</string>
     <string name="test_connection">בדוק שהכל עובד</string>
+    <string name="speech">שפה ומהירות דיבור</string>
+    <string name="speed">מהירות</string>
+    <string name="position">הפוזיציה שלי</string>
+    <string name="position_hint">השאר ריק אם אתה לא בעסקה — הם יידעו שאתה בחוץ ולא ימציאו לך פוזיציה. אחרת כתוב למשל: לונג BTC מ-108,400, סטופ 106,900.</string>
     <string name="disclaimer">המערכת מייצרת איתותים על בסיס ניתוח טכני אוטומטי. אין בכך ייעוץ השקעות, אין הבטחה לתוצאות, והאחריות על כל החלטת מסחר היא שלך בלבד.</string>
 </resources>

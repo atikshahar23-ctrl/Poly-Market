@@ -33,6 +33,14 @@ class Narrator(private val context: Context) {
 
     var listener: Listener? = null
 
+    /** User-set speech speed; each speaker keeps only a small offset on top. */
+    var rate: Float = 1.0f
+        set(v) { field = v.coerceIn(0.6f, 1.8f); }
+
+    /** Which voice pool to draw from. Changing it invalidates the picks. */
+    var english: Boolean = true
+        set(v) { if (field != v) { field = v; voices = null } }
+
     private var tts: TextToSpeech? = null
     private var ready = false
     private val pending = ArrayDeque<Utterance>()
@@ -64,13 +72,16 @@ class Narrator(private val context: Context) {
 
     private fun configure() {
         val engine = tts ?: return
-        engine.language = HEBREW
+        engine.language = if (english) ENGLISH else HEBREW
 
         // Prefer two real voices. `name` is the only reliable discriminator —
         // quality and latency fields are frequently identical across voices.
         val hebrew = runCatching {
             engine.voices.orEmpty()
-                .filter { it.locale.language == HEBREW.language && !it.isNetworkConnectionRequired }
+                .filter {
+                    it.locale.language == (if (english) ENGLISH else HEBREW).language &&
+                        !it.isNetworkConnectionRequired
+                }
                 .sortedBy { it.name }
         }.getOrDefault(emptyList())
 
@@ -125,12 +136,12 @@ class Narrator(private val context: Context) {
             // Reuven sits deliberately lower and slower — the money voice
             // should not sound like either of the chart voices.
             engine.setPitch(if (isReuven) 0.86f else if (isA) 1.0f else 1.12f)
-            engine.setSpeechRate(if (isReuven) 0.95f else 1.0f)
+            engine.setSpeechRate(((if (isReuven) 0.95f else 1.0f) * rate).coerceIn(0.4f, 2.5f))
         } else {
             // Single-voice device: separate them as far as is still natural.
             // Past roughly ±0.25 the synthesiser starts sounding damaged.
             engine.setPitch(if (isReuven) 0.72f else if (isA) 0.9f else 1.18f)
-            engine.setSpeechRate(if (isReuven) 0.93f else if (isA) 1.0f else 1.08f)
+            engine.setSpeechRate(((if (isReuven) 0.93f else if (isA) 1.0f else 1.08f) * rate).coerceIn(0.4f, 2.5f))
         }
 
         engine.speak(
@@ -188,5 +199,6 @@ class Narrator(private val context: Context) {
 
     private companion object {
         val HEBREW: Locale = Locale.forLanguageTag("he-IL")
+        val ENGLISH: Locale = Locale.US
     }
 }

@@ -140,6 +140,8 @@ class OverlayService : Service() {
                     speaking = false
                 }
             }
+            n.rate = Prefs.rate(this)
+            n.english = Prefs.english(this)
             n.start()
         }
         voiceInput = VoiceInput(this)
@@ -193,6 +195,8 @@ class OverlayService : Service() {
         OverlayRepository.requestDialogue(
             key = Prefs.llmKey(this),
             useGroq = Prefs.useGroq(this),
+            english = Prefs.english(this),
+            inPosition = Prefs.position(this),
             userMessage = userMessage,
             history = history.toList(),
             onResult = { dialogue ->

@@ -20,6 +20,9 @@ object Prefs {
     private const val KEY_API_BASE = "api_base"
     private const val KEY_LLM = "llm_key"
     private const val KEY_PROVIDER = "llm_provider"   // "groq" | "gemini"
+    private const val KEY_ENGLISH = "english"
+    private const val KEY_RATE = "speech_rate"
+    private const val KEY_POSITION = "position"
 
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -45,6 +48,24 @@ object Prefs {
     fun setProvider(c: Context, groq: Boolean) {
         prefs(c).edit().putString(KEY_PROVIDER, if (groq) "groq" else "gemini").apply()
     }
+
+    /** English by default — it is what the trader asked to hear. */
+    fun english(c: Context): Boolean = prefs(c).getBoolean(KEY_ENGLISH, true)
+    fun setEnglish(c: Context, v: Boolean) { prefs(c).edit().putBoolean(KEY_ENGLISH, v).apply() }
+
+    /** Speech rate multiplier, clamped where it is applied. */
+    fun rate(c: Context): Float = prefs(c).getFloat(KEY_RATE, 1.0f)
+    fun setRate(c: Context, v: Float) { prefs(c).edit().putFloat(KEY_RATE, v).apply() }
+
+    /**
+     * What the trader actually holds, in their own words, or empty for none.
+     *
+     * There is no exchange connection here, so this cannot be detected — and
+     * guessing is exactly what produced analysts talking about a stop on a
+     * position that did not exist. Stated by the trader, or stated as absent.
+     */
+    fun position(c: Context): String = prefs(c).getString(KEY_POSITION, "")?.trim().orEmpty()
+    fun setPosition(c: Context, v: String) { prefs(c).edit().putString(KEY_POSITION, v.trim()).apply() }
 
     /** What a person types is not what a URL builder needs. */
     fun normalise(raw: String): String {
