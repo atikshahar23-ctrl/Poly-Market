@@ -76,6 +76,7 @@ class OverlayService : Service() {
     private val history = ArrayDeque<Turn>()
     private var status: String = ""
     private var speaking = false
+    private var speakingSince = 0L
 
     private val projectionCallback = object : MediaProjection.Callback() {
         override fun onStop() {
@@ -96,7 +97,16 @@ class OverlayService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_TALK -> {
+                // Android requires startForeground() within seconds of ANY
+                // start, including this one — a restarted process reaching
+                // here without it is killed outright. And on a restart the
+                // voice objects do not exist yet, so listening silently did
+                // nothing. Both are why the talk button "failed".
+                startForegroundCompat()
+                startVoice()
+                if (scope == null) startFeed()
                 startListening()
+                if (loopJob == null) startDialogueLoop()
                 return START_STICKY
             }
         }
@@ -189,7 +199,13 @@ class OverlayService : Service() {
         // Never stack a new exchange on top of one still being spoken — an
         // unprompted round can wait, but a direct question cannot, so it
         // overrides.
-        if (speaking && userMessage == null) return
+        // `speaking` is cleared by the narrator going idle, but if TTS never
+        // reports back — no voice for the language, an engine that drops the
+        // callbacks — the flag would stay true and they would never speak
+        // again. Treat anything older than two minutes as stale.
+        if (speaking && userMessage == null &&
+            System.currentTimeMillis() - speakingSince < 120_000L
+        ) return
         if (userMessage != null) narrator?.stop()
 
         OverlayRepository.requestDialogue(
@@ -201,6 +217,7 @@ class OverlayService : Service() {
             history = history.toList(),
             onResult = { dialogue ->
                 speaking = true
+                speakingSince = System.currentTimeMillis()
                 setStatus(dialogue.turns.firstOrNull()?.text ?: "")
                 dialogue.turns.forEach { t ->
                     narrator?.say(t.speaker, t.text)
@@ -208,7 +225,10 @@ class OverlayService : Service() {
                     while (history.size > 6) history.removeFirst()
                 }
             },
-            onError = { message -> setStatus(message) },
+            onError = { message ->
+                speaking = false
+                setStatus(message)
+            },
         )
     }
 
