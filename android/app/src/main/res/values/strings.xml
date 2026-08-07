@@ -11,7 +11,8 @@
     <string name="start">הפעל</string>
     <string name="symbol">מטבע</string>
     <string name="interval">טווח זמן</string>
-    <string name="symbol_hint">אם זיהוי המסך לא זמין, בחירה ידנית תמיד גוברת</string>
+    <string name="pin_symbol">נעל על המטבע הזה (אל תזהה מהמסך)</string>
+    <string name="symbol_hint">נקודת ההתחלה. בלי נעילה, הם יעברו לגרף שאתה פותח בפועל</string>
     <string name="perm_notifications">התראות (שם נמצא כפתור \"דבר\")</string>
     <string name="perm_microphone">מיקרופון (כדי לדבר איתם)</string>
     <string name="setup_intro">טל, עמית וראובן — אותו צוות שבזירה של אלפא — מנתחים את הגרף ומדברים עליו בקול. הם חולקים זה על זה כשהנתונים לא חד-משמעיים. אין שום דבר על המסך, והכל רץ מהמכשיר: אין שרת.</string>

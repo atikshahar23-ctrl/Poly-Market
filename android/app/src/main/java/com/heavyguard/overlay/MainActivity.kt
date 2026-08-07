@@ -65,6 +65,7 @@ private fun SetupScreen() {
     var english by remember { mutableStateOf(Prefs.english(context)) }
     var rate by remember { mutableStateOf(Prefs.rate(context)) }
     var position by remember { mutableStateOf(Prefs.position(context)) }
+    var pinSymbol by remember { mutableStateOf(false) }
 
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -199,6 +200,10 @@ private fun SetupScreen() {
                 supportingText = { Text(stringResource(R.string.symbol_hint)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(checked = pinSymbol, onCheckedChange = { pinSymbol = it })
+                Text(stringResource(R.string.pin_symbol), modifier = Modifier.weight(1f))
+            }
             OutlinedTextField(
                 value = interval, onValueChange = { interval = it },
                 label = { Text(stringResource(R.string.interval)) },
@@ -207,7 +212,8 @@ private fun SetupScreen() {
 
             Button(
                 onClick = {
-                    OverlayRepository.setSymbol(symbol, interval)
+                    // manual = pinned. Off by default so the screen decides.
+                    OverlayRepository.setSymbol(symbol, interval, manual = pinSymbol)
                     val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE)
                         as MediaProjectionManager
                     // Must be re-requested on every start — Android never

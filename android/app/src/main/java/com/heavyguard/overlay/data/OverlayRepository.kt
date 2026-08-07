@@ -71,9 +71,17 @@ object OverlayRepository {
         api = client
     }
 
-    /** User picked a symbol by hand — that always beats OCR. */
-    fun setSymbol(symbol: String, interval: String) {
-        manualSymbol = symbol
+    /**
+     * @param manual true only when the trader has explicitly chosen to pin the
+     *   asset. It must NOT be set merely because the setup field had a default
+     *   in it — doing that pinned every install to BTCUSDT and disabled screen
+     *   detection permanently, so the analysts discussed Bitcoin no matter what
+     *   chart was actually open. The typed value is still used as the starting
+     *   point and as the fallback when capture is unavailable.
+     */
+    fun setSymbol(symbol: String, interval: String, manual: Boolean = false) {
+        manualSymbol = if (manual) symbol else null
+        lastSpokenChart = null          // force a fresh out-loud confirmation
         _state.value = _state.value.copy(symbol = symbol, interval = interval)
     }
 
@@ -88,9 +96,13 @@ object OverlayRepository {
 
         val ctx = ChartOcr.read(bmp)
         val sym = ctx.symbol ?: return
+        // Binance shows perps as "BTCUSDT Perp" and spot as "BTC/USDT"; the
+        // klines endpoint wants the bare pair.
+        val clean = sym.uppercase().replace("/", "").replace("-", "").trim()
+        if (clean.length < 5) return
         val iv = ctx.interval ?: _state.value.interval
-        if (sym == _state.value.symbol && iv == _state.value.interval) return
-        _state.value = _state.value.copy(symbol = sym, interval = iv)
+        if (clean == _state.value.symbol && iv == _state.value.interval) return
+        _state.value = _state.value.copy(symbol = clean, interval = iv)
     }
 
     private fun reconnect() {
