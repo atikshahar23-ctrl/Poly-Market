@@ -16,6 +16,7 @@ import com.heavyguard.overlay.MainActivity
 import com.heavyguard.overlay.R
 import com.heavyguard.overlay.capture.ScreenCapturer
 import com.heavyguard.overlay.data.OverlayRepository
+import com.heavyguard.overlay.data.Prefs
 import com.heavyguard.overlay.data.Turn
 import com.heavyguard.overlay.voice.Narrator
 import com.heavyguard.overlay.voice.VoiceInput
@@ -190,6 +191,8 @@ class OverlayService : Service() {
         if (userMessage != null) narrator?.stop()
 
         OverlayRepository.requestDialogue(
+            key = Prefs.llmKey(this),
+            useGroq = Prefs.useGroq(this),
             userMessage = userMessage,
             history = history.toList(),
             onResult = { dialogue ->

@@ -1,6 +1,8 @@
 package com.heavyguard.overlay.data
 
+import com.heavyguard.overlay.ai.AlphaEngine
 import com.heavyguard.overlay.capture.Frame
+import com.heavyguard.overlay.market.Market
 import com.heavyguard.overlay.vision.ChartOcr
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,15 +66,14 @@ object OverlayRepository {
     private var manualSymbol: String? = null
 
     fun attach(client: ApiClient) {
+        // Kept only so the app object still compiles; nothing routes through it.
         api = client
-        reconnect()
     }
 
     /** User picked a symbol by hand — that always beats OCR. */
     fun setSymbol(symbol: String, interval: String) {
         manualSymbol = symbol
         _state.value = _state.value.copy(symbol = symbol, interval = interval)
-        reconnect()
     }
 
     suspend fun onFrame(frame: Frame) {
@@ -89,7 +90,6 @@ object OverlayRepository {
         val iv = ctx.interval ?: _state.value.interval
         if (sym == _state.value.symbol && iv == _state.value.interval) return
         _state.value = _state.value.copy(symbol = sym, interval = iv)
-        reconnect()
     }
 
     private fun reconnect() {
@@ -132,27 +132,40 @@ object OverlayRepository {
      * another — the whole promise of the app is that it is talking about the
      * chart on screen.
      */
+    /**
+     * Candles from Binance, indicators computed here, then Alpha's engine.
+     * No backend is involved at any step — this is the browser pipeline from
+     * the arena, moved onto the phone.
+     */
     fun requestDialogue(
+        key: String,
+        useGroq: Boolean,
         userMessage: String?,
         history: List<Turn>,
         onResult: (Dialogue) -> Unit,
         onError: (String) -> Unit,
     ) {
-        val c = api ?: run { onError("השירות לא אותחל"); return }
+        if (key.isBlank()) { onError("חסר מפתח AI — הוסף אותו בהגדרות"); return }
         val s = _state.value
-        c.dialogue(
-            symbol = s.symbol,
-            interval = s.interval,
-            userMessage = userMessage,
-            history = history,
-            onResult = { d ->
-                _state.value = _state.value.copy(connected = true, error = null)
-                onResult(d)
-            },
-            onError = { msg ->
-                _state.value = _state.value.copy(error = msg)
-                onError(msg)
-            },
-        )
+        Thread {
+            val result = runCatching {
+                val candles = Market.fetch(s.symbol, s.interval)
+                val snap = Market.analyse(s.symbol, s.interval, candles)
+                snap to AlphaEngine.dialogue(key, useGroq, snap, history, userMessage)
+            }
+            result.fold(
+                onSuccess = { (snap, d) ->
+                    _state.value = _state.value.copy(
+                        connected = true, error = null, markPrice = snap.price,
+                    )
+                    onResult(d)
+                },
+                onFailure = { e ->
+                    val msg = e.message ?: "לא הצלחתי לנתח"
+                    _state.value = _state.value.copy(connected = false, error = msg)
+                    onError(msg)
+                },
+            )
+        }.start()
     }
 }

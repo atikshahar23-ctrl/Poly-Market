@@ -59,7 +59,8 @@ private fun SetupScreen() {
     var interval by remember { mutableStateOf("15m") }
     var canNotify by remember { mutableStateOf(hasPermission(context, NOTIFICATIONS)) }
     var canRecord by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
-    var apiBase by remember { mutableStateOf(Prefs.apiBase(context)) }
+    var llmKey by remember { mutableStateOf(Prefs.llmKey(context)) }
+    var useGroq by remember { mutableStateOf(Prefs.useGroq(context)) }
     var probe by remember { mutableStateOf("") }
 
     val notifLauncher = rememberLauncherForActivityResult(
@@ -108,38 +109,44 @@ private fun SetupScreen() {
 
             HorizontalDivider()
 
-            // The server address is editable because guessing it from here cost
-            // several full build/install cycles. A wrong address should cost a
-            // retype, not a release.
+            // Alpha's own AI key — the same one the arena and the agents area
+            // already use. It stays on this device and is sent only to the
+            // provider it belongs to. No server of ours is involved anywhere.
             OutlinedTextField(
-                value = apiBase,
-                onValueChange = { apiBase = it; Prefs.setApiBase(context, it); probe = "" },
-                label = { Text(stringResource(R.string.api_base)) },
-                supportingText = { Text(stringResource(R.string.api_base_hint)) },
+                value = llmKey,
+                onValueChange = { llmKey = it; Prefs.setLlmKey(context, it); probe = "" },
+                label = { Text(stringResource(R.string.llm_key)) },
+                supportingText = { Text(stringResource(R.string.llm_key_hint)) },
                 singleLine = true, modifier = Modifier.fillMaxWidth(),
             )
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(true to "Groq", false to "Gemini").forEachIndexed { i, (isGroq, label) ->
+                    SegmentedButton(
+                        selected = useGroq == isGroq,
+                        onClick = { useGroq = isGroq; Prefs.setProvider(context, isGroq); probe = "" },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { Text(label) }
+                }
+            }
             OutlinedButton(
                 onClick = {
                     probe = "…"
-                    // Tell the user what the server actually said, rather than
-                    // making them install an APK to find out.
+                    // Run the real pipeline once — candles, indicators, engine —
+                    // so a failure names the step that actually broke instead of
+                    // making the user install and guess.
                     Thread {
-                        val url = Prefs.normalise(apiBase) + "/api/overlay/analysis?symbol=BTCUSDT&interval=15m"
                         val msg = runCatching {
-                            val c = java.net.URL(url).openConnection() as java.net.HttpURLConnection
-                            c.connectTimeout = 60000; c.readTimeout = 60000
-                            val code = c.responseCode
-                            c.disconnect()
-                            when {
-                                code in 200..299 -> "✓ מחובר — השרת עונה"
-                                code == 404 -> "✗ 404 — הכתובת קיימת אבל אין שם /api/overlay"
-                                code == 502 -> "✗ 502 — השרת שם, חסר מפתח AI"
-                                else -> "✗ השרת החזיר $code"
-                            }
-                        }.getOrElse { "✗ לא הצלחתי להתחבר: ${it.message}" }
+                            val cs = com.heavyguard.overlay.market.Market.fetch(symbol, interval)
+                            val snap = com.heavyguard.overlay.market.Market.analyse(symbol, interval, cs)
+                            val d = com.heavyguard.overlay.ai.AlphaEngine.dialogue(
+                                llmKey.trim(), useGroq, snap, emptyList(), null,
+                            )
+                            "✓ עובד — ${d.turns.first().text}"
+                        }.getOrElse { "✗ ${it.message}" }
                         Handler(Looper.getMainLooper()).post { probe = msg }
                     }.start()
                 },
+                enabled = llmKey.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(stringResource(R.string.test_connection)) }
             if (probe.isNotEmpty()) Text(probe, style = MaterialTheme.typography.bodySmall)

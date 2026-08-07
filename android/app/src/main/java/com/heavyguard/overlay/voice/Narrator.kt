@@ -40,6 +40,7 @@ class Narrator(private val context: Context) {
 
     private var voiceA: Voice? = null
     private var voiceB: Voice? = null
+    private var voiceC: Voice? = null
     private var distinctVoices = false
 
     private data class Utterance(val speaker: String, val text: String)
@@ -76,6 +77,10 @@ class Narrator(private val context: Context) {
         if (hebrew.size >= 2) {
             voiceA = hebrew.first()
             voiceB = hebrew.last()
+            // Reuven gets the middle voice where a third exists; otherwise he
+            // shares Tal's and is separated by pitch below. Three speakers on
+            // two voices is still clearer than three on one.
+            voiceC = if (hebrew.size >= 3) hebrew[hebrew.size / 2] else hebrew.first()
             distinctVoices = voiceA?.name != voiceB?.name
         }
 
@@ -112,17 +117,20 @@ class Narrator(private val context: Context) {
         requestFocus()
 
         val isA = u.speaker == "tal"
+        val isReuven = u.speaker == "reuven"
         if (distinctVoices) {
-            engine.voice = if (isA) voiceA else voiceB
+            engine.voice = if (isReuven) voiceC else if (isA) voiceA else voiceB
             // Even with two real voices, a small offset helps on engines whose
             // "different" voices are close relatives.
-            engine.setPitch(if (isA) 1.0f else 1.12f)
-            engine.setSpeechRate(1.0f)
+            // Reuven sits deliberately lower and slower — the money voice
+            // should not sound like either of the chart voices.
+            engine.setPitch(if (isReuven) 0.86f else if (isA) 1.0f else 1.12f)
+            engine.setSpeechRate(if (isReuven) 0.95f else 1.0f)
         } else {
             // Single-voice device: separate them as far as is still natural.
             // Past roughly ±0.25 the synthesiser starts sounding damaged.
-            engine.setPitch(if (isA) 0.88f else 1.18f)
-            engine.setSpeechRate(if (isA) 1.0f else 1.08f)
+            engine.setPitch(if (isReuven) 0.72f else if (isA) 0.9f else 1.18f)
+            engine.setSpeechRate(if (isReuven) 0.93f else if (isA) 1.0f else 1.08f)
         }
 
         engine.speak(

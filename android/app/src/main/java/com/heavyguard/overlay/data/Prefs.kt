@@ -18,6 +18,8 @@ object Prefs {
 
     private const val FILE = "overlay_prefs"
     private const val KEY_API_BASE = "api_base"
+    private const val KEY_LLM = "llm_key"
+    private const val KEY_PROVIDER = "llm_provider"   // "groq" | "gemini"
 
     private fun prefs(c: Context) = c.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -28,6 +30,20 @@ object Prefs {
 
     fun setApiBase(c: Context, value: String) {
         prefs(c).edit().putString(KEY_API_BASE, value.trim()).apply()
+    }
+
+    /**
+     * The user's own Groq/Gemini key, the same one Alpha's settings already
+     * hold. It never leaves the device except to the provider it belongs to.
+     */
+    fun llmKey(c: Context): String = prefs(c).getString(KEY_LLM, "")?.trim().orEmpty()
+
+    fun setLlmKey(c: Context, v: String) { prefs(c).edit().putString(KEY_LLM, v.trim()).apply() }
+
+    fun useGroq(c: Context): Boolean = prefs(c).getString(KEY_PROVIDER, "groq") != "gemini"
+
+    fun setProvider(c: Context, groq: Boolean) {
+        prefs(c).edit().putString(KEY_PROVIDER, if (groq) "groq" else "gemini").apply()
     }
 
     /** What a person types is not what a URL builder needs. */
